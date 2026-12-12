@@ -3,7 +3,7 @@
  * Plugin Name: GWU Event Pages
  * Plugin URI:  https://github.com/spkldbrd/gwu-event-pages
  * Description: Renders the public event list shortcode (fed from Hostlinks via REST) and provides the Event Marketing Page template used by auto-generated event pages.
- * Version:     1.2.28
+ * Version:     1.2.29
  * Author:      Digital Solution
  * Author URI:  https://digitalsolution.com
  * License:     GPL2
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'GWU_EP_VERSION',    '1.2.28' );
+define( 'GWU_EP_VERSION',    '1.2.29' );
 define( 'GWU_EP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GWU_EP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'GWU_EP_PLUGIN_FILE', __FILE__ );
@@ -34,6 +34,7 @@ require_once GWU_EP_PLUGIN_DIR . 'includes/class-gwu-event-shortcodes.php';
 require_once GWU_EP_PLUGIN_DIR . 'includes/class-gwu-admin.php';
 require_once GWU_EP_PLUGIN_DIR . 'includes/class-gwu-geocode-cron.php';
 require_once GWU_EP_PLUGIN_DIR . 'includes/class-gwu-updater.php';
+require_once GWU_EP_PLUGIN_DIR . 'includes/class-gwu-survey-pages.php';
 
 register_activation_hook( GWU_EP_PLUGIN_FILE, array( 'GWU_Geocode_Cron', 'activate' ) );
 register_deactivation_hook( GWU_EP_PLUGIN_FILE, array( 'GWU_Geocode_Cron', 'deactivate' ) );
@@ -102,4 +103,6 @@ add_action( 'plugins_loaded', function() {
 
 	GWU_Geocode_Cron::init();
 	GWU_Geocode_Cron::schedule_if_missing();
+
+	add_action( 'rest_api_init', array( 'GWU_Survey_Pages', 'register_routes' ) );
 } );
