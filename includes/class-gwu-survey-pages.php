@@ -312,25 +312,67 @@ class GWU_Survey_Pages {
 		return (int) $id;
 	}
 
+	/**
+	 * Copy Divi meta as stored in the database. Reading it through
+	 * get_post_meta() during this REST request unserializes Divi's
+	 * ET_Core_PageResource before that class is loaded, and saving the
+	 * result makes the new page fatal on view.
+	 */
 	private static function copy_divi_meta( int $source_id, int $new_id, string $label, string $class_line, int $old_form, int $new_form ): void {
-		$all = get_post_meta( $source_id );
-		if ( ! is_array( $all ) ) {
+		global $wpdb;
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT meta_key, meta_value FROM {$wpdb->postmeta} WHERE post_id = %d",
+				$source_id
+			),
+			ARRAY_A
+		);
+		if ( ! is_array( $rows ) ) {
 			return;
 		}
-		foreach ( $all as $key => $values ) {
-			if ( ! is_string( $key ) || ! self::is_divi_meta( $key ) || ! is_array( $values ) ) {
+		foreach ( $rows as $row ) {
+			$key = (string) ( $row['meta_key'] ?? '' );
+			if ( $key === '' || ! self::is_divi_meta( $key ) ) {
 				continue;
 			}
-			foreach ( $values as $value ) {
-				if ( is_string( $value ) ) {
-					$value = self::rewrite_form_class( $value, $label, $class_line );
-					if ( $old_form > 0 && $new_form > 0 ) {
-						$value = self::retarget_form( $value, $old_form, $new_form );
-					}
-				}
-				add_post_meta( $new_id, $key, $value );
+			$value = (string) ( $row['meta_value'] ?? '' );
+			if ( self::is_divi_runtime_object( $value ) ) {
+				continue;
 			}
+			if ( ! is_serialized( $value ) ) {
+				$value = self::rewrite_form_class( $value, $label, $class_line );
+				if ( $old_form > 0 && $new_form > 0 ) {
+					$value = self::retarget_form( $value, $old_form, $new_form );
+				}
+			}
+			$wpdb->insert(
+				$wpdb->postmeta,
+				array(
+					'post_id'    => $new_id,
+					'meta_key'   => $key,
+					'meta_value' => $value,
+				),
+				array( '%d', '%s', '%s' )
+			);
 		}
+	}
+
+	private static function is_divi_runtime_object( string $value ): bool {
+		return str_contains( $value, 'ET_Core_PageResource' ) || str_contains( $value, '__PHP_Incomplete_Class' );
+	}
+
+	/**
+	 * Remove Divi cache objects that were saved before their class was loaded.
+	 * One pass is enough; Divi rebuilds a real cache the next time the page renders.
+	 */
+	public static function cleanup_incomplete_meta(): void {
+		if ( get_option( 'gwu_ep_incomplete_meta_cleaned' ) === GWU_EP_VERSION ) {
+			return;
+		}
+		global $wpdb;
+		$like = '%' . $wpdb->esc_like( '__PHP_Incomplete_Class' ) . '%';
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->postmeta} WHERE meta_value LIKE %s", $like ) );
+		update_option( 'gwu_ep_incomplete_meta_cleaned', GWU_EP_VERSION, false );
 	}
 
 	private static function is_divi_meta( string $key ): bool {

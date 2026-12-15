@@ -3,7 +3,7 @@
  * Plugin Name: GWU Event Pages
  * Plugin URI:  https://github.com/spkldbrd/gwu-event-pages
  * Description: Renders the public event list shortcode (fed from Hostlinks via REST) and provides the Event Marketing Page template used by auto-generated event pages.
- * Version:     1.2.30
+ * Version:     1.2.31
  * Author:      Digital Solution
  * Author URI:  https://digitalsolution.com
  * License:     GPL2
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'GWU_EP_VERSION',    '1.2.30' );
+define( 'GWU_EP_VERSION',    '1.2.31' );
 define( 'GWU_EP_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'GWU_EP_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'GWU_EP_PLUGIN_FILE', __FILE__ );
@@ -100,6 +100,8 @@ add_action( 'plugins_loaded', function() {
 		$admin = new GWU_Admin();
 		$admin->register();
 	}
+
+	GWU_Survey_Pages::cleanup_incomplete_meta();
 
 	GWU_Geocode_Cron::init();
 	GWU_Geocode_Cron::schedule_if_missing();

@@ -3,7 +3,7 @@ Contributors: digitalsolution
 Tags: events, shortcode, grant writing
 Requires at least: 6.0
 Tested up to: 6.7
-Stable tag: 1.2.30
+Stable tag: 1.2.31
 License: GPLv2 or later
 
 Renders the public event list shortcode and provides the Event Marketing Page template for grantwritingusa.com.
@@ -45,6 +45,9 @@ GWU Event Pages is a companion plugin for grantwritingusa.com that:
 `[event_host_venue]` — Host &amp; venue block for in-person events (HTML from `_gwu_host_venue_html` at last regenerate). Empty for Zoom webinars. Pair with `[event_register_button]` in a top card row; omit from body under Marketing Ops → GWU Page Sync.
 
 == Changelog ==
+
+= 1.2.31 =
+* Survey page copies no longer save a half-loaded Divi cache object that crashes the new page.
 
 = 1.2.30 =
 * Survey page route accepts the Hostlinks application password even when Wordfence has disabled application passwords.
