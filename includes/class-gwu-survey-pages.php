@@ -5,8 +5,9 @@
  * POST /wp-json/gwu/v1/survey-pages
  * Auth: the same application password Hostlinks already uses for page sync
  * (a user who can edit pages). The route copies the newest published survey
- * of the requested type, including Divi post meta and a private copy of the
- * embedded Fluent Form, then publishes the copy under the Feedback parent.
+ * of the requested type, including Divi post meta, and points the page at the
+ * shared Event Feedback Form. Entries stay in that one form. The page title
+ * is what the form records for the class.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -189,15 +190,18 @@ class GWU_Survey_Pages {
 			return new WP_Error( 'gwu_survey_source', 'The survey to clone could not be read.', array( 'status' => 404 ) );
 		}
 
-		$content  = (string) $source->post_content;
-		$form_id  = self::fluentform_id_from_post( $source_id, $content );
-		$new_form = 0;
-		if ( $form_id > 0 ) {
-			$new_form = self::duplicate_form( $form_id, $title, $label, $line );
-			if ( is_wp_error( $new_form ) ) {
-				return $new_form;
-			}
-			$content = self::retarget_form( $content, $form_id, (int) $new_form );
+		$content = (string) $source->post_content;
+		$shared  = self::event_feedback_form_id();
+		if ( $shared <= 0 ) {
+			return new WP_Error(
+				'gwu_survey_form',
+				'The Event Feedback Form was not found, so the survey page was not created.',
+				array( 'status' => 404 )
+			);
+		}
+		$source_form = self::fluentform_id_from_post( $source_id, $content );
+		if ( $source_form > 0 && $source_form !== $shared ) {
+			$content = self::retarget_form( $content, $source_form, $shared );
 		}
 
 		$content = self::rewrite_form_class( $content, $label, $line );
@@ -227,13 +231,13 @@ class GWU_Survey_Pages {
 			return new WP_Error( 'gwu_survey_insert', 'The survey page could not be created.', array( 'status' => 500 ) );
 		}
 
-		self::copy_divi_meta( $source_id, $new_id, $label, $line, $form_id, (int) $new_form );
+		self::copy_divi_meta( $source_id, $new_id, $label, $line, $source_form, $shared );
 		if ( $eve > 0 ) {
 			update_post_meta( $new_id, '_gwu_survey_eve_id', $eve );
 		}
 		update_post_meta( $new_id, '_gwu_survey_source_id', $source_id );
 
-		return self::response( $new_id, true, $source_id, (int) $new_form );
+		return self::response( $new_id, true, $source_id, $shared );
 	}
 
 	/**
@@ -437,85 +441,23 @@ class GWU_Survey_Pages {
 	}
 
 	/**
-	 * @return int|WP_Error
+	 * The one survey every Feedback page should use. Its Class field reads the
+	 * page title, so each class stays in this form's entries.
 	 */
-	private static function duplicate_form( int $form_id, string $title, string $label, string $class_line ) {
+	private static function event_feedback_form_id(): int {
 		global $wpdb;
 		$forms = $wpdb->prefix . 'fluentform_forms';
-		$meta  = $wpdb->prefix . 'fluentform_form_meta';
 		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $forms ) ) );
 		if ( $found !== $forms ) {
-			return new WP_Error( 'gwu_survey_form', 'Fluent Forms is not available, so the survey form could not be copied.', array( 'status' => 500 ) );
+			return 0;
 		}
-
-		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$forms}` WHERE id = %d", $form_id ), ARRAY_A );
-		if ( ! is_array( $row ) ) {
-			return new WP_Error( 'gwu_survey_form', 'The survey form on the source page was not found.', array( 'status' => 404 ) );
-		}
-
-		$inserted = $wpdb->insert(
-			$forms,
-			array(
-				'title'               => $title,
-				'status'              => (string) ( $row['status'] ?? 'published' ),
-				'appearance_settings' => self::rewrite_form_class( (string) ( $row['appearance_settings'] ?? '' ), $label, $class_line ),
-				'form_fields'         => self::rewrite_form_class( (string) ( $row['form_fields'] ?? '' ), $label, $class_line ),
-				'has_payment'         => (int) ( $row['has_payment'] ?? 0 ),
-				'type'                => (string) ( $row['type'] ?? 'form' ),
-				'conditions'          => self::rewrite_form_class( (string) ( $row['conditions'] ?? '' ), $label, $class_line ),
-				'created_by'          => get_current_user_id(),
-				'created_at'          => current_time( 'mysql' ),
-				'updated_at'          => current_time( 'mysql' ),
-			),
-			array( '%s', '%s', '%s', '%s', '%d', '%s', '%s', '%d', '%s', '%s' )
+		$id = $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT id FROM `{$forms}` WHERE title = %s ORDER BY id ASC LIMIT 1",
+				'Event Feedback Form'
+			)
 		);
-		if ( ! $inserted ) {
-			return new WP_Error( 'gwu_survey_form', 'The survey form could not be copied.', array( 'status' => 500 ) );
-		}
-		$new_id = (int) $wpdb->insert_id;
-
-		$meta_found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $meta ) ) );
-		if ( $meta_found === $meta ) {
-			$rows = $wpdb->get_results(
-				$wpdb->prepare( "SELECT meta_key, value FROM `{$meta}` WHERE form_id = %d", $form_id ),
-				ARRAY_A
-			);
-			foreach ( (array) $rows as $item ) {
-				$key = (string) ( $item['meta_key'] ?? '' );
-				if ( $key === '' || $key === '_total_views' ) {
-					continue;
-				}
-				$value = self::rewrite_form_class( (string) ( $item['value'] ?? '' ), $label, $class_line );
-				$value = preg_replace(
-					array(
-						'/ff_conv_app_' . $form_id . '(?!\d)/',
-						'/fluentform_' . $form_id . '(?!\d)/',
-					),
-					array(
-						'ff_conv_app_' . $new_id,
-						'fluentform_' . $new_id,
-					),
-					$value
-				);
-				if ( ! is_string( $value ) ) {
-					$value = (string) ( $item['value'] ?? '' );
-				}
-				$wpdb->insert(
-					$meta,
-					array(
-						'form_id'  => $new_id,
-						'meta_key' => $key,
-						'value'    => $value,
-					),
-					array( '%d', '%s', '%s' )
-				);
-			}
-		}
-
-		if ( function_exists( 'do_action' ) ) {
-			do_action( 'fluentform/form_duplicated', $new_id );
-		}
-		return $new_id;
+		return (int) $id;
 	}
 
 	/**
