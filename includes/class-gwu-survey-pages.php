@@ -18,15 +18,14 @@ class GWU_Survey_Pages {
 	const EN = "\u{2013}";
 
 	public static function register_routes(): void {
+		add_filter( 'rest_authentication_errors', array( __CLASS__, 'authenticate' ), PHP_INT_MAX );
 		register_rest_route(
 			'gwu/v1',
 			'/survey-pages',
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( __CLASS__, 'create' ),
-				'permission_callback' => static function () {
-					return current_user_can( 'edit_pages' );
-				},
+				'permission_callback' => array( __CLASS__, 'can_create' ),
 				'args'                => array(
 					'type'       => array(
 						'required'          => true,
@@ -56,6 +55,84 @@ class GWU_Survey_Pages {
 				),
 			)
 		);
+	}
+
+	/**
+	 * Wordfence Login Security turns off application passwords. This route
+	 * still accepts the same Basic credentials Hostlinks already uses, and
+	 * only for this POST.
+	 *
+	 * @param mixed $result
+	 * @return mixed
+	 */
+	public static function authenticate( $result ) {
+		if ( ! self::is_survey_post() ) {
+			return $result;
+		}
+		if ( current_user_can( 'edit_pages' ) ) {
+			return true;
+		}
+
+		$creds = self::basic_credentials();
+		if ( $creds === null ) {
+			return $result;
+		}
+
+		$allow = static function () {
+			return true;
+		};
+		add_filter( 'wp_is_application_passwords_available', $allow, PHP_INT_MAX );
+		add_filter( 'wp_is_application_passwords_available_for_user', $allow, PHP_INT_MAX );
+		add_filter( 'application_password_is_api_request', $allow, PHP_INT_MAX );
+		$user = wp_authenticate_application_password( null, $creds['user'], $creds['pass'] );
+		remove_filter( 'wp_is_application_passwords_available', $allow, PHP_INT_MAX );
+		remove_filter( 'wp_is_application_passwords_available_for_user', $allow, PHP_INT_MAX );
+		remove_filter( 'application_password_is_api_request', $allow, PHP_INT_MAX );
+
+		if ( $user instanceof WP_User && user_can( $user, 'edit_pages' ) ) {
+			wp_set_current_user( $user->ID );
+			return true;
+		}
+		return $result;
+	}
+
+	public static function can_create(): bool {
+		return current_user_can( 'edit_pages' );
+	}
+
+	/**
+	 * @return array{user:string,pass:string}|null
+	 */
+	private static function basic_credentials(): ?array {
+		$header = '';
+		if ( ! empty( $_SERVER['HTTP_AUTHORIZATION'] ) ) {
+			$header = (string) $_SERVER['HTTP_AUTHORIZATION'];
+		} elseif ( ! empty( $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ) ) {
+			$header = (string) $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+		}
+		if ( preg_match( '/^Basic\s+(\S+)/i', trim( $header ), $match ) ) {
+			$decoded = base64_decode( $match[1], true );
+			if ( is_string( $decoded ) && str_contains( $decoded, ':' ) ) {
+				$parts = explode( ':', $decoded, 2 );
+				return array(
+					'user' => $parts[0],
+					'pass' => $parts[1],
+				);
+			}
+		}
+		if ( ! empty( $_SERVER['PHP_AUTH_USER'] ) ) {
+			return array(
+				'user' => (string) $_SERVER['PHP_AUTH_USER'],
+				'pass' => (string) ( $_SERVER['PHP_AUTH_PW'] ?? '' ),
+			);
+		}
+		return null;
+	}
+
+	private static function is_survey_post(): bool {
+		$method = strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) );
+		$uri    = (string) ( $_SERVER['REQUEST_URI'] ?? '' );
+		return $method === 'POST' && str_contains( $uri, '/gwu/v1/survey-pages' );
 	}
 
 	/**
